@@ -163,6 +163,7 @@ impl FormManager {
             }
 
             let mut empty = true;
+            let mut first_password_used = false;
 
             while !opt.is_null() {
                 // Advance `next` upfront so every `continue` moves forward (no infinite loops!).
@@ -209,8 +210,12 @@ impl FormManager {
                             tracing::warn!("Skipping OC_FORM_OPT_TEXT with NULL name");
                             continue;
                         };
+                        // SAFETY: `opt_ref.label` is either NULL or a valid C string owned by `opt_ref`.
+                        let opt_label = unsafe { c_str_to_option_string(opt_ref.label) };
 
-                        if let Some(value) = ctx.state.handle_text_input(&opt_name) {
+                        if let Some(value) =
+                            ctx.state.handle_text_input(&opt_name, opt_label.as_deref())
+                        {
                             let Ok(value_cstr) = CString::new(value) else {
                                 tracing::error!(
                                     "Text input for '{}' contains interior NUL",
@@ -229,7 +234,16 @@ impl FormManager {
                         }
                     }
                     OC_FORM_OPT_PASSWORD => {
-                        if let Some(value) = ctx.state.handle_password_input() {
+                        // SAFETY: `opt_ref.label` is either NULL or a valid C string owned by `opt_ref`.
+                        let opt_label = unsafe { c_str_to_option_string(opt_ref.label) };
+                        let is_first = !first_password_used;
+                        if let Some(value) = ctx
+                            .state
+                            .handle_password_input(is_first, opt_label.as_deref())
+                        {
+                            if is_first {
+                                first_password_used = true;
+                            }
                             let Ok(value_cstr) = CString::new(value) else {
                                 tracing::error!("Password input contains interior NUL");
                                 return OC_FORM_RESULT_ERR;

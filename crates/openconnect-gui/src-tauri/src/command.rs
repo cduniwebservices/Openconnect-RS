@@ -72,6 +72,15 @@ pub async fn respond_cert_prompt(
 }
 
 #[tauri::command]
+pub async fn respond_form_prompt(
+    app_state: tauri::State<'_, AppState>,
+    id: u64,
+    value: Option<String>,
+) -> Result<(), ErrorResponse> {
+    Ok(app_state.respond_form_prompt(id, value).await?)
+}
+
+#[tauri::command]
 pub async fn disconnect(app_state: tauri::State<'_, AppState>) -> Result<(), ErrorResponse> {
     Ok(app_state.disconnect().await?)
 }

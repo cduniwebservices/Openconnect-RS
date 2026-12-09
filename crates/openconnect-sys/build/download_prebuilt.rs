@@ -1,3 +1,4 @@
+use reqwest::blocking;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
@@ -16,7 +17,7 @@ const URL: &str = "https://master.dl.sourceforge.net/project/openconnect-prebuil
 
 pub fn download_prebuilt_from_sourceforge(outdir: &Path) {
     let output = outdir.join("openconnect.zip");
-    let mut response = reqwest::blocking::get(URL)
+    let mut response = blocking::get(URL)
         .expect("failed to download prebuilt openconnect archive")
         .error_for_status()
         .expect("prebuilt openconnect download returned HTTP error");
