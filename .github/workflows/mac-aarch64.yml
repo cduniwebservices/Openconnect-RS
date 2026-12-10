@@ -96,6 +96,12 @@ jobs:
       - name: Build GUI & CLI
         run: cargo build $CARGO_PROFILE_FLAG -p openconnect-gui -p openconnect-cli --features openconnect-gui/custom-protocol
 
+      # The vpnc-script must be executable inside the shipped bundle; Tauri copies
+      # resources with their repo file mode, and a 644 vpnc-script silently breaks
+      # tunnel configuration even though the script is present.
+      - name: Ensure vpnc-script is executable
+        run: chmod +x crates/openconnect-gui/src-tauri/vpnc-script
+
       - name: Bundle GUI (.app)
         working-directory: crates/openconnect-gui
         run: pnpm tauri bundle $TAURI_PROFILE_FLAG --features custom-protocol
@@ -136,6 +142,16 @@ jobs:
 
           # Always produce a complete ad-hoc signature (with `_CodeSignature`) first.
           codesign --force --deep --sign - "$APP"
+          chmod +x "$APP/Contents/Resources/vpnc-script"
+
+          # Fail the build when the signature did not produce a valid `_CodeSignature`
+          # — linker-signed binaries must never reach the artifact.
+          if [ ! -d "$APP/Contents/_CodeSignature" ]; then
+            echo "FATAL: $APP is missing _CodeSignature after codesign" >&2
+            codesign -dv "$APP" 2>&1 || true
+            exit 1
+          fi
+          echo "Codesign verification: $(codesign -dv $APP 2>&1 | grep -E 'Signature|flags' | tr '\n' ' ')"
 
           if [ -z "$APPLE_CERT_P12" ]; then
             echo "No APPLE_CERT_P12 configured — shipping ad-hoc signed bundle."
