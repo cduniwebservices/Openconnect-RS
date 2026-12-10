@@ -182,10 +182,48 @@ fn main() {
                 #[cfg(not(target_os = "windows"))]
                 {
                     use std::os::unix::fs::PermissionsExt;
+
+                    // Try the standard Tauri resource resolution first; if it fails (e.g. the
+                    // bundle layout can't be located after an elevated relaunch), fall back to
+                    // resolving relative to the executable: <…>.app/Contents/Resources/vpnc-script
+                    // (macOS) or <prefix>/share/<app>/vpnc-script (Linux).
                     let resource_path = app
                         .path()
                         .resolve("vpnc-script", BaseDirectory::Resource)
-                        .expect("failed to resolve vpnc-script resource");
+                        .or_else(|e| {
+                            startup_step!("tauri resource resolve failed; trying exe-relative path");
+                            tracing::warn!("tauri resource resolve failed: {e}; trying exe-relative");
+                            std::env::current_exe()
+                                .ok()
+                                .and_then(|exe| {
+                                    // macOS bundle: <App>.app/Contents/Resources/vpnc-script
+                                    #[cfg(target_os = "macos")]
+                                    return exe
+                                        .ancestors()
+                                        .nth(2)
+                                        .map(|contents| contents.join("Resources").join("vpnc-script"));
+
+                                    // Linux deb: <prefix>/<...>/openconnect-gui → exe directory is
+                                    // the bundle dir used by tauri resource resolution on Linux.
+                                    #[cfg(target_os = "linux")]
+                                    return exe.parent().and_then(|dir| {
+                                        dir.parent().map(|prefix| {
+                                            prefix.join("share").join("openconnect-gui").join("vpnc-script")
+                                        })
+                                    });
+
+                                    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                                    return None::<std::path::PathBuf>;
+                                })
+                                .ok_or_else(|| {
+                                    startup_step!("vpnc-script resource not found in bundle");
+                                    tauri::Error::UnknownPath
+                                })
+                        })
+                        .unwrap_or_else(|| {
+                            panic!("failed to resolve vpnc-script resource (checked bundle Resources and $RESOURCE_DIR)")
+                        });
+                    startup_step!("vpnc-script resource located");
 
                     let file = std::fs::OpenOptions::new()
                         .write(false)
