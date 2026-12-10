@@ -14,6 +14,32 @@ use system_tray::AppSystemTray;
 use tauri::{Emitter, Manager, path::BaseDirectory};
 
 fn main() {
+    // Initialize logging as the very first action so any later failure leaves a trace in
+    // /Library/Logs/openconnect-rs (or the platform equivalent), even when launching via
+    // launchd/Finder attaches no terminal.
+    //
+    // Note: the app may be relaunched elevated below; spawned processes inherit the
+    // environment of the osascript parent.
+    if let Err(e) = openconnect_core::log::Logger::init() {
+        eprintln!("failed to init logger: {e}");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // Statically-linked OpenSSL openconnect embeds its compile-time OPENSSLDIR (a Homebrew
+        // path) as the default trust anchor directory, which does not exist on other machines.
+        // Point the trust root at Apple's system-wide trust bundle instead.
+        if std::env::var_os("SSL_CERT_FILE").is_none() {
+            const SYSTEM_TRUST_PEM: &str = "/etc/ssl/cert.pem";
+            if std::fs::metadata(SYSTEM_TRUST_PEM)
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+            {
+                std::env::set_var("SSL_CERT_FILE", SYSTEM_TRUST_PEM);
+            }
+        }
+    }
+
     let config_file = StoredConfigs::getorinit_config_file().expect("failed to get config file");
 
     #[cfg(target_os = "linux")]
@@ -85,7 +111,8 @@ fn main() {
                 .expect("valid static HTTP response")
         })
         .setup(move |app| {
-            openconnect_core::log::Logger::init().expect("failed to init logger");
+            // Logging is initialized at the top of `main` (before elevation) so early failures
+            // are captured; do not initialize twice here.
 
             let vpnc_script = {
                 #[cfg(target_os = "windows")]

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": [
+      "vpnc-script",
+      "vpnc-script-win.js",
+      "wintun.dll",
+      "WebView2Loader.dll",
+      "icons/connected-w.png",
+      "icons/disconnected-w.png"
+    ]
+  }
+}
