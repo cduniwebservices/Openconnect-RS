@@ -104,6 +104,9 @@ impl AppState {
                         if let Err(e) = app_system_tray.recreate(&handle).await {
                             eprintln!("Error while updating tray: {:?}", e);
                         }
+                        if matches!(status, Status::Connected) {
+                            run_post_connect_diagnostics();
+                        }
                     }
                     VpnEvent::CertPrompt { prompt } => {
                         // The connection may have been started from the tray while hidden.
@@ -394,3 +397,68 @@ impl AppState {
         Ok(())
     }
 }
+
+/// After a successful CONNECTED transition, dump a snapshot of tunnel state to the
+/// main log so one connect attempt fully characterizes the outcome:
+/// - utun interfaces & their addresses
+/// - IPv4/IPv6 routes
+/// - resolver state
+/// - whether the vpnc-script shim recorded any invocations (and its recent tail)
+#[cfg(target_os = "macos")]
+fn run_post_connect_diagnostics() {
+    std::thread::spawn(move || {
+        // Give the vpnc-script a moment to configure the tunnel.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+
+        tracing::info!("[netdiag] begin post-connect diagnostics");
+        for (label, cmd) in [
+            ("ifconfig", "/sbin/ifconfig -a || ifconfig -a"),
+            (
+                "routes",
+                "/usr/sbin/netstat -rn | head -60 || netstat -rn | head -60",
+            ),
+            (
+                "resolver",
+                "/usr/sbin/scutil --dns | head -40 || scutil --dns | head -40",
+            ),
+            ("whoami & uid", "whoami; id -u"),
+        ] {
+            match std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(cmd)
+                .output()
+            {
+                Ok(out) => {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    for line in text.lines() {
+                        tracing::info!("[netdiag][{}] {}", label, line);
+                    }
+                    if !out.status.success() {
+                        tracing::warn!("[netdiag][{}] exit {}", label, out.status);
+                    }
+                }
+                Err(e) => tracing::error!("[netdiag][{}] failed to run {}: {}", label, cmd, e),
+            }
+        }
+
+        const SHIM_LOG: &str = "/tmp/vpnc-script-exec.log";
+        match std::fs::read_to_string(SHIM_LOG) {
+            Ok(content) => {
+                let lines: Vec<&str> = content.lines().collect();
+                tracing::info!(
+                    "[netdiag] vpnc-script shim log: {} total lines",
+                    lines.len()
+                );
+                let tail = lines.len().saturating_sub(40).max(0);
+                for line in &lines[tail..] {
+                    tracing::info!("[netdiag][shim] {}", line);
+                }
+            }
+            Err(e) => tracing::error!("[netdiag] vpnc-script shim log MISSING: {}", e),
+        }
+        tracing::info!("[netdiag] end post-connect diagnostics");
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_post_connect_diagnostics() {}

@@ -183,6 +183,7 @@ impl SharedState {
                 DEFAULT_SCRIPT.to_string()
             }
         };
+        tracing::info!("[tundiag] resolve_vpnc_script -> {}", script_str);
         CString::new(script_str).map_err(|_| OpenconnectError::SetupTunDeviceError(libc::EINVAL))
     }
 }
@@ -217,10 +218,18 @@ impl VpnClient {
             };
             let vpninfo_ptr = vpninfo.as_ptr();
 
+            tracing::info!(
+                "[tundiag] default_setup_tun_vfn entered (pid={})",
+                std::process::id()
+            );
             let Ok(vpnc_script) = ctx.state.resolve_vpnc_script(None) else {
                 tracing::error!("Invalid vpnc-script path in default_setup_tun_vfn");
                 return;
             };
+            tracing::info!(
+                "[tundiag] setup_tun callback: script={}",
+                vpnc_script.to_string_lossy()
+            );
 
             #[cfg(target_os = "windows")]
             let ifname_cstr = {
@@ -297,11 +306,16 @@ impl VpnClient {
         let handle = self.lock_handle()?;
         let ifname_ptr = ifname.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 
+        tracing::info!(
+            "[tundiag] setup_tun_device(script={})",
+            vpnc_script.to_string_lossy()
+        );
         // SAFETY: `handle.as_ptr()`, `vpnc_script`, and `ifname_ptr` are valid for this synchronous call.
         let ret = unsafe {
             openconnect_setup_tun_device(handle.as_ptr(), vpnc_script.as_ptr(), ifname_ptr)
         };
         drop(ifname);
+        tracing::info!("[tundiag] setup_tun_device returned {}", ret);
 
         match ret {
             0 => Ok(()),
