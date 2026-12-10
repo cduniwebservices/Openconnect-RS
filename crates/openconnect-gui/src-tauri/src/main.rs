@@ -13,6 +13,15 @@ use state::AppState;
 use system_tray::AppSystemTray;
 use tauri::{Emitter, Manager, path::BaseDirectory};
 
+// Startup-step marker: both to the log file and to stderr, so a silent-death scenario is
+// always diagnosed from the last marker that made it to disk.
+macro_rules! startup_step {
+    ($step:expr) => {{
+        tracing::info!(concat!("startup: ", $step));
+        eprintln!(concat!("[startup] ", $step));
+    }};
+}
+
 fn main() {
     // Initialize logging as the very first action so any later failure leaves a trace in
     // /Library/Logs/openconnect-rs (or the platform equivalent), even when launching via
@@ -20,9 +29,19 @@ fn main() {
     //
     // Note: the app may be relaunched elevated below; spawned processes inherit the
     // environment of the osascript parent.
+    startup_step!("initializing logger");
     if let Err(e) = openconnect_core::log::Logger::init() {
         eprintln!("failed to init logger: {e}");
     }
+    startup_step!("logger ready");
+    tracing::info!(
+        "startup: version={} exe={:?}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .ok()
+    );
+    eprintln!("[startup] binary={:?}", std::env::current_exe().ok());
 
     #[cfg(target_os = "macos")]
     {
@@ -35,12 +54,17 @@ fn main() {
                 .map(|m| m.len() > 0)
                 .unwrap_or(false)
             {
-                std::env::set_var("SSL_CERT_FILE", SYSTEM_TRUST_PEM);
+                // SAFETY: called single-threaded at the very start of `main`.
+                unsafe {
+                    std::env::set_var("SSL_CERT_FILE", SYSTEM_TRUST_PEM);
+                }
             }
         }
     }
 
+    startup_step!("loading config file");
     let config_file = StoredConfigs::getorinit_config_file().expect("failed to get config file");
+    startup_step!("config file resolved");
 
     #[cfg(target_os = "linux")]
     {
@@ -50,26 +74,45 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     {
-        #[cfg(debug_assertions)]
-        sudo::escalate_if_needed().unwrap();
-
         use openconnect_core::elevator::macos::{elevate, is_elevated};
-        let exe_path = std::env::current_exe().expect("failed to get current executable path");
-        let exe_path = exe_path
-            .to_str()
-            .expect("failed to convert exec path to string");
 
-        let command = std::process::Command::new(exe_path);
-
-        if !is_elevated() {
-            elevate(&command).unwrap();
-            std::process::exit(0);
+        startup_step!("checking elevation status");
+        if is_elevated() {
+            startup_step!("already elevated");
+        } else {
+            #[cfg(debug_assertions)]
+            {
+                startup_step!("debug build: escalating via sudo");
+                sudo::escalate_if_needed().unwrap();
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                startup_step!("requesting elevation (release: osascript)");
+                let exe_path =
+                    std::env::current_exe().expect("failed to get current executable path");
+                let exe_path = exe_path
+                    .to_str()
+                    .expect("failed to convert exec path to string");
+                let command = std::process::Command::new(exe_path);
+                match elevate(&command) {
+                    Ok(_) => {
+                        startup_step!("elevation granted; relaunching elevated");
+                    }
+                    Err(e) => {
+                        tracing::error!("startup: elevation failed: {e}");
+                        eprintln!("[startup] elevation failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                std::process::exit(0);
+            }
         }
     }
 
     #[cfg(target_os = "windows")]
     {
         use openconnect_core::elevator::windows::{elevate, is_elevated};
+        startup_step!("checking elevation status");
         let exe_path = std::env::current_exe().expect("failed to get current executable path");
         let exe_path = exe_path
             .to_str()
@@ -85,12 +128,20 @@ fn main() {
             #[cfg(not(debug_assertions))]
             const IS_DEBUG: bool = false;
 
-            elevate(command, IS_DEBUG).unwrap();
+            startup_step!("requesting elevation");
+            if let Err(e) = elevate(command, IS_DEBUG) {
+                tracing::error!("startup: elevation failed: {e}");
+                eprintln!("[startup] elevation failed: {e}");
+                std::process::exit(1);
+            }
+            startup_step!("elevation granted; relaunching elevated");
             std::process::exit(0);
         }
+        startup_step!("already elevated");
     }
 
     let app_system_tray = AppSystemTray::new();
+    startup_step!("building tauri application");
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
@@ -162,6 +213,7 @@ fn main() {
                 app_handle.manage(app_system_tray.clone());
                 AppState::handle_with_vpnc_script(app, &vpnc_script, config_file).await?;
                 app_system_tray.recreate(&app_handle).await?;
+                startup_step!("setup complete: state, tray, resources ready");
                 Ok::<(), Box<dyn std::error::Error>>(())
             })?;
 
