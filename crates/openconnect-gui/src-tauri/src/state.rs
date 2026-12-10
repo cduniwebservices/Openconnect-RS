@@ -106,12 +106,6 @@ impl AppState {
                             eprintln!("Error while updating tray: {:?}", e);
                         }
                         if is_connected {
-                            eprintln!("Error while emitting event: {:?}", e);
-                        }
-                        if let Err(e) = app_system_tray.recreate(&handle).await {
-                            eprintln!("Error while updating tray: {:?}", e);
-                        }
-                        if status.status == "CONNECTED" {
                             run_post_connect_diagnostics();
                         }
                     }
