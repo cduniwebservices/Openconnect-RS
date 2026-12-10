@@ -220,8 +220,11 @@ fn main() {
                                     tauri::Error::UnknownPath
                                 })
                         })
-                        .unwrap_or_else(|| {
-                            panic!("failed to resolve vpnc-script resource (checked bundle Resources and $RESOURCE_DIR)")
+                        .unwrap_or_else(|e| {
+                            startup_step!("vpnc-script not found via tauri or exe-relative lookup");
+                            panic!(
+                                "failed to resolve vpnc-script resource (checked bundle Resources and $RESOURCE_DIR): {e}"
+                            )
                         });
                     startup_step!("vpnc-script resource located");
 
