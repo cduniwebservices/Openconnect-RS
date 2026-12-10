@@ -247,6 +247,30 @@ fn main() {
                 }
             };
 
+            // Hand libopenconnect a logging shim instead of the raw vpnc-script on macOS.
+            // The shim tees every invocation (reason/args, relevant env vars, real script's
+            // exit status) to a fixed file, so "did the script run at all" is always provable
+            // from disk, independent of libopenconnect's internal logging.
+            #[cfg(target_os = "macos")]
+            let vpnc_script = {
+                let wrapper_path = "/tmp/openconnect-gui-vpnc-wrapper.sh";
+                let script_body = format!(
+                    "#!/bin/sh\nLOG=/tmp/vpnc-script-exec.log\n{{\necho \"===== $(date '+%F %T') uid=$(id -u) args: $*\"\nenv | sort | grep -E '^(reason|VPNC|CISCO|TUN|INTERNAL|route|split|dns|banner)=' || true\n}} >> \"$LOG\" 2>&1\n\"{vpnc_script}\" \"$@\" >> \"$LOG\" 2>&1\nrc=$?\necho \"===== exit=$rc args: $*\" >> \"$LOG\"\nexit $rc\n"
+                );
+                if let Err(e) = std::fs::write(wrapper_path, script_body) {
+                    tracing::warn!("could not write vpnc-script logging shim: {e}");
+                } else {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = std::fs::metadata(wrapper_path) {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o755);
+                        let _ = std::fs::set_permissions(wrapper_path, perms);
+                    }
+                    startup_step!("vpnc-script logging shim installed");
+                }
+                wrapper_path.to_string()
+            };
+
             let app_handle = app.handle().clone();
             app_system_tray.init_tray(&app_handle)?;
 
