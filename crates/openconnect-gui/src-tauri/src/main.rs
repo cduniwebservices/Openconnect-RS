@@ -37,7 +37,9 @@ fn main() {
     tracing::info!(
         "startup: version={} exe={:?}",
         env!("CARGO_PKG_VERSION"),
-        std::env::current_exe().map(|p| p.display().to_string()).ok()
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .ok()
     );
     eprintln!("[startup] binary={:?}", std::env::current_exe().ok());
 
@@ -52,7 +54,10 @@ fn main() {
                 .map(|m| m.len() > 0)
                 .unwrap_or(false)
             {
-                std::env::set_var("SSL_CERT_FILE", SYSTEM_TRUST_PEM);
+                // SAFETY: called single-threaded at the very start of `main`.
+                unsafe {
+                    std::env::set_var("SSL_CERT_FILE", SYSTEM_TRUST_PEM);
+                }
             }
         }
     }
