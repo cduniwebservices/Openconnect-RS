@@ -174,10 +174,10 @@ impl FormManager {
                 let scan_ref = unsafe { &*scan };
                 if (scan_ref.type_ as u32) == OC_FORM_OPT_TEXT {
                     // SAFETY: `scan_ref.name` is checked for null inside helper.
-                    if let Some(name) = unsafe { c_str_to_option_string(scan_ref.name) } {
-                        if ["username", "user", "uname"].contains(&name.as_str()) {
-                            has_username_field = true;
-                        }
+                    if let Some(name) = unsafe { c_str_to_option_string(scan_ref.name) }
+                        && ["username", "user", "uname"].contains(&name.as_str())
+                    {
+                        has_username_field = true;
                     }
                 }
                 scan = scan_ref.next;
@@ -197,10 +197,13 @@ impl FormManager {
                 let current_opt = opt;
                 opt = next_opt;
 
+                // SAFETY: `opt_name_ptr` comes from the form struct and is valid for the
+                // lifetime of the form; the helper checks for null before reading.
+                let opt_name = unsafe { c_str_to_option_string(opt_name_ptr) };
                 tracing::debug!(
                     "auth form field: type={} name={:?}",
                     opt_type as u32,
-                    unsafe { c_str_to_option_string(opt_name_ptr) }
+                    opt_name
                 );
 
                 if (flags & OC_FORM_OPT_IGNORE) != 0 {

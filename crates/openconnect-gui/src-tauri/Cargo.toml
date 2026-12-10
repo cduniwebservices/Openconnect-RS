@@ -31,7 +31,9 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tracing = { workspace = true }
 
-[target.'cfg(any(target_os = "linux", debug_assertions))'.dependencies]
+# NOTE: Cargo target-only cfgs cannot reference `debug_assertions`; on macOS the
+# build always uses the osascript elevation path instead of this crate.
+[target.'cfg(target_os = "linux")'.dependencies]
 sudo = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
