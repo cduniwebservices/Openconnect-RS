@@ -174,7 +174,7 @@ impl FormManager {
                 let scan_ref = unsafe { &*scan };
                 if (scan_ref.type_ as u32) == OC_FORM_OPT_TEXT {
                     // SAFETY: `scan_ref.name` is checked for null inside helper.
-                    if let Some(name) = (unsafe { c_str_to_option_string(scan_ref.name) }) {
+                    if let Some(name) = unsafe { c_str_to_option_string(scan_ref.name) } {
                         if ["username", "user", "uname"].contains(&name.as_str()) {
                             has_username_field = true;
                         }
