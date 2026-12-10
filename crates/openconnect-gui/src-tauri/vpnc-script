@@ -709,7 +709,19 @@ search $DOMAINS"
 				# For newer MacOS versions it is needed to set DNS
 				ACTIVE_INTERFACE=`route -n get default | grep interface | awk '{print $2}'`
 				ACTIVE_NETWORK_SERVICE=`networksetup -listnetworkserviceorder | grep -B 1 "$ACTIVE_INTERFACE" | head -n 1 | awk '/\([0-9]+\)/{ print }'|cut -d " " -f2-`
-				networksetup -setdnsservers "$ACTIVE_NETWORK_SERVICE" $INTERNAL_IP4_DNS
+				# Split-DNS: when the server pushed a domain (CISCO_DEF_DOMAIN), CDU lookups
+				# are already routed through the tunnel via SupplementalMatchDomains above.
+				# Overwriting the physical service's DNS then points ALL lookups (including
+				# non-VPN ones) at tunnel-only resolvers — if the tunnel dies without a
+				# clean disconnect, DNS breaks entirely. Only hijack the primary service
+				# when no split domain is available; otherwise leave local DNS untouched.
+				if [ -z "$CISCO_DEF_DOMAIN" ]; then
+					echo "vpnc-script[dns]: no split domain; hijacking primary DNS on '$ACTIVE_NETWORK_SERVICE'"
+					networksetup -setdnsservers "$ACTIVE_NETWORK_SERVICE" $INTERNAL_IP4_DNS
+					mkdir -p /var/run/vpnc && touch /var/run/vpnc/.dns_hijacked
+				else
+					echo "vpnc-script[dns]: split domain '$CISCO_DEF_DOMAIN' present; leaving primary DNS untouched (scoping CDU lookups to tunnel)"
+				fi
 				;;
 		esac
 	fi
@@ -754,7 +766,16 @@ restore_resolvconf_generic() {
 				# For newer MacOS versions it is needed to unset DNS
 				ACTIVE_INTERFACE=`route -n get default | grep interface | awk '{print $2}'`
 				ACTIVE_NETWORK_SERVICE=`networksetup -listnetworkserviceorder | grep -B 1 "$ACTIVE_INTERFACE" | head -n 1 | awk '/\([0-9]+\)/{ print }'|cut -d " " -f2-`
-				networksetup -setdnsservers "$ACTIVE_NETWORK_SERVICE" Empty
+				# Only clear the primary service's DNS if *this* script set it (marked on
+				# connect). Unconditionally setting "Empty" could wipe manually configured
+				# local DNS on the physical interface.
+				if [ -f /var/run/vpnc/.dns_hijacked ]; then
+					echo "vpnc-script[dns]: restoring primary DNS on '$ACTIVE_NETWORK_SERVICE' (was hijacked)"
+					networksetup -setdnsservers "$ACTIVE_NETWORK_SERVICE" Empty
+					rm -f /var/run/vpnc/.dns_hijacked
+				else
+					echo "vpnc-script[dns]: primary DNS was not hijacked; nothing to restore"
+				fi
 				;;
 		esac
 	fi
