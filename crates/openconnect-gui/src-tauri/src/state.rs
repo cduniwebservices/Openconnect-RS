@@ -98,7 +98,14 @@ impl AppState {
                 let app_system_tray: State<'_, Arc<AppSystemTray>> = handle.state();
                 match event {
                     VpnEvent::Status { status } => {
+                        let is_connected = status.status == "CONNECTED";
                         if let Err(e) = handle.emit("vpnStatus", Some(status)) {
+                            eprintln!("Error while emitting event: {:?}", e);
+                        }
+                        if let Err(e) = app_system_tray.recreate(&handle).await {
+                            eprintln!("Error while updating tray: {:?}", e);
+                        }
+                        if is_connected {
                             eprintln!("Error while emitting event: {:?}", e);
                         }
                         if let Err(e) = app_system_tray.recreate(&handle).await {
