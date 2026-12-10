@@ -22,22 +22,66 @@ impl Logger {
         LOG_PATH
     }
 
+    /// Best-effort list of log directories, most privileged first. The standard system
+    /// location may be unwritable when the app starts unprivileged (e.g. before elevation),
+    /// so a writable fallback keeps logging alive instead of panicking.
+    fn log_dir_candidates() -> Vec<std::path::PathBuf> {
+        Vec::from([
+            std::path::PathBuf::from(Self::get_log_path()),
+            std::env::temp_dir().join("openconnect-rs"),
+        ])
+    }
+
+    /// Build a rolling file appender in the first writable candidate directory.
+    /// `None` when every candidate is unusable — logging then falls back to stderr.
+    fn try_file_appender() -> Option<RollingFileAppender> {
+        for dir in Self::log_dir_candidates() {
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            match RollingFileAppender::builder()
+                .max_log_files(5)
+                .rotation(Rotation::DAILY)
+                .filename_prefix("openconnect-rs.log")
+                .build(&dir)
+            {
+                Ok(appender) => return Some(appender),
+                Err(_) => continue,
+            }
+        }
+        None
+    }
+
     pub fn init() -> Result<(), SetGlobalDefaultError> {
-        let file_appender = RollingFileAppender::builder()
-            .max_log_files(5)
-            .rotation(Rotation::DAILY)
-            .filename_prefix("openconnect-rs.log")
-            .build(Self::get_log_path())
-            .expect("failed to create file appender");
+        // Never panic here: an unwritable log directory must not kill the app. If no file
+        // location is available, fall back to stderr so `[startup]` markers and traces from
+        // an unprivileged first run still reach Terminal/launchd logs.
+        let file_appender = Self::try_file_appender();
+        if file_appender.is_none() {
+            eprintln!(
+                "[openconnect-rs] no writable log directory (tried {:?}); falling back to stderr",
+                Self::log_dir_candidates()
+            );
+        }
+
+        if let Some(appender) = file_appender {
+            let subscriber = tracing_subscriber::fmt()
+                .compact()
+                .with_level(true)
+                .with_target(true)
+                .with_max_level(Level::TRACE)
+                .with_writer(appender)
+                .finish();
+            return set_global_default(subscriber);
+        }
 
         let subscriber = tracing_subscriber::fmt()
             .compact()
             .with_level(true)
             .with_target(true)
             .with_max_level(Level::TRACE)
-            .with_writer(file_appender)
+            .with_writer(std::io::stderr)
             .finish();
-
         set_global_default(subscriber)
     }
 
