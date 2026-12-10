@@ -476,7 +476,9 @@ fn run_post_connect_diagnostics() {
     });
 }
 
+// A no-op on non-macOS (invoke style matches the macOS implementation above).
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 fn run_post_connect_diagnostics() {}
 
 /// Extra-route augmentation (macOS, after tunnel up).
@@ -577,7 +579,10 @@ mod extra {
     }
 }
 
+// Stub for non-macOS targets: never called there, kept only so the macOS-only
+// call sites compile; permitted as dead code on those targets.
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 mod extra {
     pub fn add_extra_routes() {}
 }
