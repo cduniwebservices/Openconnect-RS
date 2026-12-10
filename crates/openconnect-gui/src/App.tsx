@@ -37,10 +37,23 @@ const logUi = (message: string) => {
   invoke("ui_log", { message }).catch(() => {});
 };
 
+/** Shared flag between the prompt listeners and the status listener below:
+ *  true from the moment an auth/cert prompt arrives until the next real
+ *  status transition. Never reset the UI to INITIALIZED in that window. */
+const promptTracker = { pending: false };
+
 const vpnStatusAtom = atom<VpnStatus>({ status: EStatus.Initialized });
 vpnStatusAtom.onMount = (set) => {
   const unlistenPromise = listen<VpnStatus>("vpnStatus", (event) => {
     logUi(`vpnStatus EVENT -> ${JSON.stringify(event.payload)}`);
+    if (
+      event.payload.status === EStatus.Initialized &&
+      promptTracker.pending
+    ) {
+      logUi("ignored mid-connect INITIALIZED (auth/cert prompt pending)");
+      return;
+    }
+    promptTracker.pending = false;
     set(event.payload);
   });
   return () => {
@@ -131,6 +144,22 @@ function App() {
       toastError({ code: "VPN_ERROR", message: vpnStatus.message ?? "" });
     }
   }, [vpnStatus.status, vpnStatus.message]);
+
+  // Track pending auth/cert prompts so the status listener above can ignore
+  // any spurious mid-connect INITIALIZED (e.g. a late-arriving constructor
+  // event) instead of hiding an OTP prompt behind the idle screen.
+  useEffect(() => {
+    const unlistenForm = listen("vpnFormPrompt", () => {
+      promptTracker.pending = true;
+    });
+    const unlistenCert = listen("vpnCertPrompt", () => {
+      promptTracker.pending = true;
+    });
+    return () => {
+      unlistenForm.then((fn) => fn());
+      unlistenCert.then((fn) => fn());
+    };
+  }, []);
 
   useEffect(() => {
     invoke("trigger_state_retrieve");

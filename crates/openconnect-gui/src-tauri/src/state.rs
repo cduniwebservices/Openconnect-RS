@@ -341,12 +341,13 @@ impl AppState {
         EventHandlers::default()
             .with_handle_connection_state_change(move |state| {
                 let event_tx = event_tx_for_state.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = event_tx
-                        .send(VpnEvent::Status {
-                            status: state.into(),
-                        })
-                        .await;
+                // Send from the caller thread without spawning a per-event task:
+                // spawned tasks race and can deliver status events out of order
+                // (an early INITIALIZED can arrive after later CONNECTING stages,
+                // resetting the GUI mid-connect). The callback always runs on a
+                // blocking connection thread, so `blocking_send` is valid here.
+                let _ = event_tx.blocking_send(VpnEvent::Status {
+                    status: state.into(),
                 });
             })
             .with_handle_peer_cert_verify(move |prompt| {
