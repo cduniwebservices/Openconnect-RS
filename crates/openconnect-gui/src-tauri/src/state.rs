@@ -303,6 +303,7 @@ impl AppState {
     }
 
     pub async fn disconnect(&self) -> Result<(), StateError> {
+        tracing::info!("[disconnect] user-initiated disconnect requested");
         if let Some(client) = self.client.read().await.as_ref() {
             let client = client.clone();
             tauri::async_runtime::spawn_blocking(move || client.disconnect()).await?;

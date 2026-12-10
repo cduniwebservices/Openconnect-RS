@@ -184,6 +184,19 @@ impl SignalHandle {
 
             std::thread::spawn(move || {
                 for sig in signals.forever() {
+                    let sig_name = match sig {
+                        SIGINT => "SIGINT",
+                        SIGTERM => "SIGTERM",
+                        SIGHUP => "SIGHUP",
+                        SIGUSR1 => "SIGUSR1",
+                        SIGUSR2 => "SIGUSR2",
+                        _ => "OTHER",
+                    };
+                    tracing::info!(
+                        "[signal] received {} (pid={})",
+                        sig_name,
+                        std::process::id()
+                    );
                     let cmd = match sig {
                         SIGINT | SIGTERM => Command::Cancel,
                         SIGHUP => Command::Detach,
