@@ -104,7 +104,7 @@ impl AppState {
                         if let Err(e) = app_system_tray.recreate(&handle).await {
                             eprintln!("Error while updating tray: {:?}", e);
                         }
-                        if matches!(status, Status::Connected) {
+                        if status.status == "CONNECTED" {
                             run_post_connect_diagnostics();
                         }
                     }
