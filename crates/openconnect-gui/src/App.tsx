@@ -16,6 +16,7 @@ import { toastError, toastSuccess } from "./lib/toast";
 import connected from "./assets/connected-animate.json";
 import { AboutModal } from "./About";
 import { CertPromptModal } from "./CertPromptModal";
+import { FormPromptModal } from "./FormPromptModal";
 
 enum EStatus {
   Initialized = "INITIALIZED",
@@ -225,6 +226,7 @@ function App() {
           </button>
         </div>
         <CertPromptModal />
+        <FormPromptModal />
         <AboutModal
           isOpen={isAboutOpened}
           onOpen={() => setIsAboutOpened(true)}

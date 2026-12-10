@@ -85,21 +85,51 @@ pub(crate) struct SharedState {
 }
 
 impl SharedState {
-    pub(crate) fn handle_text_input(&self, field_name: &str) -> Option<String> {
+    pub(crate) fn handle_text_input(
+        &self,
+        field_name: &str,
+        field_label: Option<&str>,
+    ) -> Option<String> {
         let entrypoint = self.entrypoint.read().ok()?;
-        let entrypoint = (*entrypoint).as_ref()?;
         match field_name {
-            "username" | "user" | "uname" => entrypoint.username.clone(),
+            "username" | "user" | "uname" => (*entrypoint).as_ref()?.username.clone(),
             other => {
+                // Unknown text fields (e.g. second-factor prompts from the server) are
+                // delegated to the registered handler, if any.
+                if let Some(handler) = self.callbacks.handle_form_text_prompt.as_ref() {
+                    let prompt = crate::events::FormTextPrompt {
+                        field_name: other.to_string(),
+                        field_label: field_label.map(|s| s.to_string()),
+                        is_masked: false,
+                    };
+                    return handler(&prompt);
+                }
                 tracing::warn!("Unsupported auth form text input field: {}", other);
                 None
             }
         }
     }
 
-    pub(crate) fn handle_password_input(&self) -> Option<String> {
+    /// `is_first_call` distinguishes the primary password field from subsequent password-type
+    /// fields (such as a second-factor prompt rendered as a password input).
+    pub(crate) fn handle_password_input(
+        &self,
+        is_first_call: bool,
+        field_label: Option<&str>,
+    ) -> Option<String> {
         let entrypoint = self.entrypoint.read().ok()?;
-        (*entrypoint).as_ref()?.password.clone()
+        if is_first_call {
+            return (*entrypoint).as_ref()?.password.clone();
+        }
+        if let Some(handler) = self.callbacks.handle_form_text_prompt.as_ref() {
+            let prompt = crate::events::FormTextPrompt {
+                field_name: "secondary".to_string(),
+                field_label: field_label.map(|s| s.to_string()),
+                is_masked: true,
+            };
+            return handler(&prompt);
+        }
+        None
     }
 
     pub(crate) fn handle_stats(&self, (dtls, stats): (Option<String>, Option<Stats>)) {

@@ -3,6 +3,7 @@
 
 mod cert_prompt;
 mod command;
+mod form_prompt;
 mod state;
 mod system_tray;
 
@@ -149,6 +150,7 @@ fn main() {
             connect_with_password,
             connect_with_oidc,
             respond_cert_prompt,
+            respond_form_prompt,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

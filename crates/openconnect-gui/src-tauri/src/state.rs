@@ -1,5 +1,6 @@
 use crate::{
     cert_prompt::{CertPromptBroker, CertPromptPayload},
+    form_prompt::{FormPromptBroker, FormPromptPayload},
     system_tray::AppSystemTray,
 };
 use openconnect_core::{
@@ -46,6 +47,7 @@ pub enum VpnEvent {
     Status { status: StatusPayload },
     // Boxed so `SendError<VpnEvent>` (inside `StateError`) stays small.
     CertPrompt { prompt: Box<CertPromptPayload> },
+    FormPrompt { prompt: Box<FormPromptPayload> },
 }
 
 #[derive(serde::Serialize, Debug, Clone)]
@@ -75,6 +77,7 @@ pub struct AppState {
     pub(crate) stored_configs: RwLock<StoredConfigs>,
     pub(crate) vpnc_script: String,
     pub(crate) cert_prompts: Arc<CertPromptBroker>,
+    pub(crate) form_prompts: Arc<FormPromptBroker>,
 }
 
 impl AppState {
@@ -110,6 +113,17 @@ impl AppState {
                             let _ = window.set_focus();
                         }
                         if let Err(e) = handle.emit("vpnCertPrompt", Some(prompt)) {
+                            eprintln!("Error while emitting event: {:?}", e);
+                        }
+                    }
+                    VpnEvent::FormPrompt { prompt } => {
+                        // The connection may have been started from the tray while hidden.
+                        if let Some(window) = handle.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                        if let Err(e) = handle.emit("vpnFormPrompt", Some(prompt)) {
                             eprintln!("Error while emitting event: {:?}", e);
                         }
                     }
@@ -302,8 +316,11 @@ impl AppState {
     ) -> openconnect_core::events::EventHandlers {
         let event_tx_for_state = self.event_tx.clone();
         let event_tx_for_cert = self.event_tx.clone();
+        let event_tx_for_form = self.event_tx.clone();
         let cert_prompts = Arc::clone(&self.cert_prompts);
+        let form_prompts = Arc::clone(&self.form_prompts);
         let server_name = server_name.to_string();
+        let server_name_form = server_name.clone();
 
         EventHandlers::default()
             .with_handle_connection_state_change(move |state| {
@@ -329,6 +346,19 @@ impl AppState {
                     });
                 })
             })
+            .with_handle_form_text_prompt(move |prompt| {
+                // Runs on the blocking connection thread (inside the auth-form callback).
+                form_prompts.ask_blocking(&server_name_form, prompt, |payload| {
+                    let event_tx = event_tx_for_form.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = event_tx
+                            .send(VpnEvent::FormPrompt {
+                                prompt: Box::new(payload),
+                            })
+                            .await;
+                    });
+                })
+            })
     }
 
     pub async fn new(
@@ -344,6 +374,23 @@ impl AppState {
             stored_configs: RwLock::new(stored_configs),
             vpnc_script: vpnc_script.to_string(),
             cert_prompts: Arc::new(CertPromptBroker::default()),
+            form_prompts: Arc::new(FormPromptBroker::default()),
         })
+    }
+
+    /// Apply the user's answer to an extra authentication-field prompt (e.g. 2FA code).
+    pub async fn respond_form_prompt(
+        &self,
+        id: u64,
+        value: Option<String>,
+    ) -> Result<(), StateError> {
+        let Some(resolved) = self.form_prompts.resolve(id) else {
+            return Err(StoredConfigError::BadInput(
+                "Form prompt expired or already answered".to_string(),
+            )
+            .into());
+        };
+        resolved.respond(value);
+        Ok(())
     }
 }
