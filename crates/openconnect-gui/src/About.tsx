@@ -14,6 +14,11 @@ interface IModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** Commit SHA and date stamped into the bundle by CI (VITE_GIT_* env vars).
+ *  Lets any user prove exactly which build is installed — beats guessing. */
+const GIT_SHA = import.meta.env.VITE_GIT_SHA ?? "development";
+const GIT_DATE = import.meta.env.VITE_GIT_DATE ?? new Date().toISOString().slice(0, 10);
+
 const linkClassName =
   "text-sky-400 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-xs";
 
@@ -31,6 +36,9 @@ export const AboutModal = (props: IModalProps) => {
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-foreground/90 break-words">
+          <p className="font-mono text-xs text-muted-foreground select-text">
+            Build {GIT_SHA} ({GIT_DATE})
+          </p>
           <p>
             This Application is created using Rust, and depends on various
             opensource libraries and tools, some of them are listed below:

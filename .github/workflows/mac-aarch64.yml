@@ -90,6 +90,10 @@ jobs:
       - name: Build Frontend
         working-directory: crates/openconnect-gui
         run: |
+          # Stamped into the frontend bundle so the About dialog proves
+          # exactly which commit the installed build comes from.
+          export VITE_GIT_SHA=$(git rev-parse --short HEAD)
+          export VITE_GIT_DATE=$(git log -1 --date=iso-local --format=%cd --no-show-signature | cut -d' ' -f1)
           pnpm install --frozen-lockfile
           pnpm build
 
