@@ -43,6 +43,9 @@ vpnStatusAtom.onMount = (set) => {
 
 function App() {
   const [vpnStatus, setVpnStatus] = useAtom(vpnStatusAtom);
+
+  const resetToDetails = () =>
+    setVpnStatus({ status: EStatus.Disconnected });
   const { selectedServer } = useStoredConfigs();
   const [isAboutOpened, setIsAboutOpened] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -51,7 +54,15 @@ function App() {
     if (selectedServer) {
       // Optimistic UI: show Connecting immediately, before the backend emits its own
       // status events (password auth can resolve faster than the event round-trip).
-      setVpnStatus({ status: EStatus.Connecting });
+      // The message mirrors the first phase of the auth flow so the user sees what
+      // is happening right away.
+      setVpnStatus({
+        status: EStatus.Connecting,
+        message:
+          selectedServer.authType === "oidc"
+            ? "Retrieving cookies via browser"
+            : "Contacting VPN gateway",
+      });
       try {
         switch (selectedServer.authType) {
           case "oidc":
@@ -67,6 +78,9 @@ function App() {
         }
       } catch (e) {
         toastError(e);
+        // Return to the details view when a connect attempt fails so a retry
+        // is possible without restarting the app.
+        resetToDetails();
       }
     }
   }, [selectedServer]);
