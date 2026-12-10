@@ -42,13 +42,16 @@ vpnStatusAtom.onMount = (set) => {
 };
 
 function App() {
-  const [vpnStatus] = useAtom(vpnStatusAtom);
+  const [vpnStatus, setVpnStatus] = useAtom(vpnStatusAtom);
   const { selectedServer } = useStoredConfigs();
   const [isAboutOpened, setIsAboutOpened] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   const handleConnect = useCallback(async () => {
     if (selectedServer) {
+      // Optimistic UI: show Connecting immediately, before the backend emits its own
+      // status events (password auth can resolve faster than the event round-trip).
+      setVpnStatus({ status: EStatus.Connecting });
       try {
         switch (selectedServer.authType) {
           case "oidc":
