@@ -687,7 +687,11 @@ impl Connectable for VpnClient {
                 .emit_error(&instance)?;
         }
 
-        instance.emit_state_change(Status::Initialized);
+        // NOTE: deliberately not emitting Status::Initialized here. The SharedState
+        // RwLock already starts at Initialized, and an event immediately after a
+        // new client is constructed was observed to arrive *after* the following
+        // CONNECTING events (per-event spawned send tasks race in the event
+        // channel), resetting the GUI mid-connect.
 
         Ok(instance)
     }
