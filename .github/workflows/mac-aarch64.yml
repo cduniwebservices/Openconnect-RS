@@ -100,6 +100,10 @@ jobs:
         working-directory: crates/openconnect-gui
         run: pnpm tauri bundle $TAURI_PROFILE_FLAG --features custom-protocol
 
+      # Re-sign the .app: Tauri's linker signature lacks a proper `_CodeSignature` bundle.
+      # An explicit ad-hoc pass keeps local users clean; when an Apple Developer ID certificate
+      # is configured via repo secrets, the app is signed and notarized instead (no more
+      # Gatekeeper "unidentified developer" friction after download).
       - name: Package DMG
         run: |
           STAGE_DIR=$(mktemp -d)
@@ -110,6 +114,47 @@ jobs:
             -ov -format UDZO \
             ./target/${{ env.BUILD_PROFILE }}/bundle/openconnect-gui_osx-aarch64.dmg
           rm -rf "$STAGE_DIR"
+
+      # Re-sign the .app: Tauri's linker signature lacks a proper `_CodeSignature` bundle.
+      # An explicit ad-hoc pass keeps local users clean; when an Apple Developer ID certificate
+      # is configured via repo secrets (APPLE_CERT_P12 / APPLE_CERT_PASSWORD / APPLE_ID /
+      # APPLE_TEAM_ID / APPLE_APP_SPECIFIC_PASSWORD), the app and DMG are Developer-ID signed
+      # and notarized, removing Gatekeeper friction entirely. Without the secrets we fall
+      # back to ad-hoc signing only.
+      - name: Sign and notarize
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          KEYCHAIN_PATH: /tmp/build-signing.keychain-db
+          BUILD_PROFILE: ${{ env.BUILD_PROFILE }}
+        run: |
+          APP=target/$BUILD_PROFILE/bundle/macos/openconnect-gui.app
+          DMG=target/$BUILD_PROFILE/bundle/openconnect-gui_osx-aarch64.dmg
+
+          # Always produce a complete ad-hoc signature (with `_CodeSignature`) first.
+          codesign --force --deep --sign - "$APP"
+
+          if [ -z "$APPLE_CERT_P12" ]; then
+            echo "No APPLE_CERT_P12 configured — shipping ad-hoc signed bundle."
+          else
+            echo "$APPLE_CERT_P12" | base64 --decode > /tmp/cert.p12
+            security create-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH" || true
+            security set-keychain-settings "$KEYCHAIN_PATH"
+            security import /tmp/cert.p12 -k "$KEYCHAIN_PATH" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH"
+            codesign --force --options runtime --keychain "$KEYCHAIN_PATH" \
+              --sign "$APPLE_TEAM_ID" "$APP"
+
+            xcrun notarytool submit "$DMG" --wait \
+              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD"
+            xcrun stapler staple "$APP"
+            xcrun stapler staple "$DMG"
+          fi
 
       - name: Show sccache stats
         if: always()
