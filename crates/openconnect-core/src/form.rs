@@ -162,6 +162,27 @@ impl FormManager {
                 tracing::debug!("authgroup_opt present");
             }
 
+            // Does this form carry a username-family field? Only such forms are
+            // first-factor (credential) forms. A password-only form is a second
+            // factor (OTP/MFA) challenge: answering it with stored credentials makes
+            // the server reply "Login failed" in an endless retry loop, so it must
+            // always be answered interactively via the handler chain.
+            let mut has_username_field = false;
+            let mut scan = form_ref.opts;
+            while !scan.is_null() {
+                // SAFETY: `scan` is verified non-null in the loop condition.
+                let scan_ref = unsafe { &*scan };
+                if (scan_ref.type_ as u32) == OC_FORM_OPT_TEXT {
+                    // SAFETY: `scan_ref.name` is checked for null inside helper.
+                    if let Some(name) = (unsafe { c_str_to_option_string(scan_ref.name) }) {
+                        if ["username", "user", "uname"].contains(&name.as_str()) {
+                            has_username_field = true;
+                        }
+                    }
+                }
+                scan = scan_ref.next;
+            }
+
             let mut empty = true;
             let mut first_password_used = false;
 
@@ -175,6 +196,12 @@ impl FormManager {
                 let opt_name_ptr = opt_ref.name;
                 let current_opt = opt;
                 opt = next_opt;
+
+                tracing::debug!(
+                    "auth form field: type={} name={:?}",
+                    opt_type as u32,
+                    unsafe { c_str_to_option_string(opt_name_ptr) }
+                );
 
                 if (flags & OC_FORM_OPT_IGNORE) != 0 {
                     continue;
@@ -236,7 +263,10 @@ impl FormManager {
                     OC_FORM_OPT_PASSWORD => {
                         // SAFETY: `opt_ref.label` is either NULL or a valid C string owned by `opt_ref`.
                         let opt_label = unsafe { c_str_to_option_string(opt_ref.label) };
-                        let is_first = !first_password_used;
+                        // Auto-fill stored credentials only on a first-factor form (one that
+                        // also has a username field). Password-only forms are second-factor
+                        // challenges and must reach the interactive prompt chain.
+                        let is_first = !first_password_used && has_username_field;
                         if let Some(value) = ctx
                             .state
                             .handle_password_input(is_first, opt_label.as_deref())
