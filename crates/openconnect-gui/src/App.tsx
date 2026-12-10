@@ -31,9 +31,16 @@ interface VpnStatus {
   message?: string;
 }
 
+/** Route frontend state transitions into the backend tracing log (`/Library/Logs/openconnect-rs…`)
+ *  so connect-UI phases can be correlated with backend events in one place. */
+const logUi = (message: string) => {
+  invoke("ui_log", { message }).catch(() => {});
+};
+
 const vpnStatusAtom = atom<VpnStatus>({ status: EStatus.Initialized });
 vpnStatusAtom.onMount = (set) => {
   const unlistenPromise = listen<VpnStatus>("vpnStatus", (event) => {
+    logUi(`vpnStatus EVENT -> ${JSON.stringify(event.payload)}`);
     set(event.payload);
   });
   return () => {
@@ -52,6 +59,9 @@ function App() {
 
   const handleConnect = useCallback(async () => {
     if (selectedServer) {
+      logUi(
+        `connect clicked: server=${selectedServer.name} authType=${selectedServer.authType} prevStatus=${vpnStatus.status}`
+      );
       // Optimistic UI: show Connecting immediately, before the backend emits its own
       // status events (password auth can resolve faster than the event round-trip).
       // The message mirrors the first phase of the auth flow so the user sees what
@@ -63,6 +73,7 @@ function App() {
             ? "Retrieving cookies via browser"
             : "Contacting VPN gateway",
       });
+      logUi("optimistic Connecting set");
       try {
         switch (selectedServer.authType) {
           case "oidc":
@@ -77,6 +88,7 @@ function App() {
             break;
         }
       } catch (e) {
+        logUi(`connect invoke REJECTED: ${JSON.stringify(e)}`);
         toastError(e);
         // Return to the details view when a connect attempt fails so a retry
         // is possible without restarting the app.

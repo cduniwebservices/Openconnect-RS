@@ -295,6 +295,7 @@ fn main() {
             connect_with_oidc,
             respond_cert_prompt,
             respond_form_prompt,
+            ui_log,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

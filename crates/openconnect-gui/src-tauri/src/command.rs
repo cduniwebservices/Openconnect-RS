@@ -85,6 +85,15 @@ pub async fn disconnect(app_state: tauri::State<'_, AppState>) -> Result<(), Err
     Ok(app_state.disconnect().await?)
 }
 
+/// Diagnostics channel: the webview cannot write to the tracing log directly, so the
+/// frontend funnels UI state transitions here with a `[ui]` prefix. This makes the
+/// exact ordering of user actions, optimistic UI changes, and backend status events
+/// visible in one log.
+#[tauri::command]
+pub async fn ui_log(message: String) {
+    tracing::info!("[ui] {}", message);
+}
+
 #[tauri::command]
 pub async fn trigger_state_retrieve(
     app_state: tauri::State<'_, AppState>,

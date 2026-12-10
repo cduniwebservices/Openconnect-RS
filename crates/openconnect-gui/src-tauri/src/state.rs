@@ -98,6 +98,11 @@ impl AppState {
                 let app_system_tray: State<'_, Arc<AppSystemTray>> = handle.state();
                 match event {
                     VpnEvent::Status { status } => {
+                        tracing::info!(
+                            "[event] backend emitting vpnStatus: {} {}",
+                            status.status,
+                            status.message.as_deref().unwrap_or("")
+                        );
                         let is_connected = status.status == "CONNECTED";
                         if let Err(e) = handle.emit("vpnStatus", Some(status)) {
                             eprintln!("Error while emitting event: {:?}", e);
@@ -110,6 +115,7 @@ impl AppState {
                         }
                     }
                     VpnEvent::CertPrompt { prompt } => {
+                        tracing::info!("[event] backend emitting vpnCertPrompt id={}", prompt.id);
                         // The connection may have been started from the tray while hidden.
                         if let Some(window) = handle.get_webview_window("main") {
                             let _ = window.show();
@@ -121,6 +127,11 @@ impl AppState {
                         }
                     }
                     VpnEvent::FormPrompt { prompt } => {
+                        tracing::info!(
+                            "[event] backend emitting vpnFormPrompt id={} field={:?}",
+                            prompt.id,
+                            prompt.field_name
+                        );
                         // The connection may have been started from the tray while hidden.
                         if let Some(window) = handle.get_webview_window("main") {
                             let _ = window.show();
