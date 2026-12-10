@@ -412,6 +412,8 @@ fn run_post_connect_diagnostics() {
         // Give the vpnc-script a moment to configure the tunnel.
         std::thread::sleep(std::time::Duration::from_secs(5));
 
+        extra::add_extra_routes();
+
         tracing::info!("[netdiag] begin post-connect diagnostics");
         for (label, cmd) in [
             ("ifconfig", "/sbin/ifconfig -a || ifconfig -a"),
@@ -464,3 +466,106 @@ fn run_post_connect_diagnostics() {
 
 #[cfg(not(target_os = "macos"))]
 fn run_post_connect_diagnostics() {}
+
+/// Extra-route augmentation (macOS, after tunnel up).
+///
+/// Some VPN gateways under-advertise their reachable ranges in the split-tunnel
+/// route list (e.g. CDU pushes =~ 138.80.54.0/24 and 10.x/24s, but internal hosts
+/// also live in 138.80.162.0/24, which only full-tunnel/AnyConnect profiles see).
+/// This adds supplemental routes through the tunnel after connect.
+///
+/// Routes can be customized by writing one route spec per line to
+/// `/tmp/openconnect-gui-extra-routes` (format: `-net <cidr>` or a full route
+/// command tail); when the file is absent the built-in defaults are used.
+/// Route entries that already exist are treated as non-fatal (idempotent reconnects).
+#[cfg(target_os = "macos")]
+mod extra {
+    const OVERLAY_ROUTES_FILE: &str = "/tmp/openconnect-gui-extra-routes";
+
+    fn default_routes() -> Vec<String> {
+        Vec::from(["-net 138.80.0.0/16".to_string()])
+    }
+
+    fn route_list() -> Vec<String> {
+        match std::fs::read_to_string(OVERLAY_ROUTES_FILE) {
+            Ok(text) => text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(ToString::to_string)
+                .collect(),
+            Err(_) => default_routes(),
+        }
+    }
+
+    /// Find the tunnel interface carrying the VPN's tunnel-range IP (138.80.x.x),
+    /// by parsing `/sbin/ifconfig -a` output.
+    fn tunnel_interface() -> Option<String> {
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("/sbin/ifconfig -a || ifconfig -a")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut best: Option<String> = None;
+        let mut current = String::new();
+        for line in text.lines() {
+            if line.starts_with(char::is_alphabetic) {
+                current = line.split(':').next().unwrap_or("").trim().to_string();
+            }
+            if line.contains("inet ")
+                && (line.contains(" 138.80.55.") || line.contains(" 138.80.1"))
+            {
+                best = Some(current.clone());
+                break;
+            }
+        }
+        best
+    }
+
+    pub fn add_extra_routes() {
+        let list = route_list();
+        if list.is_empty() {
+            return;
+        }
+        let Some(ifname) = tunnel_interface() else {
+            tracing::warn!("[extra-routes] could not identify tunnel interface; skipping routes");
+            return;
+        };
+        for entry in list {
+            // Interpret "arg1 arg2 ..." as route command arguments. For "net X" style
+            // entries we don't specify a gateway (interface-routed).
+            let mut args: Vec<String> = entry.split_whitespace().map(ToString::to_string).collect();
+            args.push("-interface".to_string());
+            args.push(ifname.clone());
+            match std::process::Command::new("/usr/sbin/route")
+                .args(args.iter().map(String::as_str))
+                .output()
+            {
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr);
+                    if combined.contains("add host") || combined.contains("add net") {
+                        tracing::info!("[extra-routes] route {} via {}: ok", entry, ifname);
+                    } else {
+                        tracing::info!(
+                            "[extra-routes] route {} via {}: exit {} ({})",
+                            entry,
+                            ifname,
+                            out.status,
+                            combined.trim()
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("[extra-routes] failed to run route for {}: {}", entry, e)
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod extra {
+    pub fn add_extra_routes() {}
+}
