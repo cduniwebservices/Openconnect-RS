@@ -9,7 +9,7 @@ mod system_tray;
 
 use command::*;
 use openconnect_core::storage::StoredConfigs;
-use state::AppState;
+use state::{AppState, startup_dns_self_heal};
 use system_tray::AppSystemTray;
 use tauri::{Emitter, Manager, path::BaseDirectory};
 
@@ -108,6 +108,12 @@ fn main() {
             }
         }
     }
+
+    // macOS-only: we are elevated by now; drop any leftover
+    // State:/Network/Service/utun*/{DNS,IPv4} scutil keys from an abnormal
+    // prior exit, otherwise the next connect resolves the gateway through a
+    // dead scoped resolver (30s hang, cookie error -5).
+    startup_dns_self_heal();
 
     #[cfg(target_os = "windows")]
     {
