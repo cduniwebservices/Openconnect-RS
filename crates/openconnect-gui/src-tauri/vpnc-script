@@ -728,7 +728,16 @@ search $DOMAINS"
 }
 
 restore_resolvconf_generic() {
-	if [ ! -f "$RESOLV_CONF_BACKUP" ]; then
+	if [ ! -f "$RESOLV_CONF_BACKUP" ] && [ "$OS" != "Darwin" ]; then
+		# Non-Darwin without resolv.conf backup: nothing to restore.
+		#
+		# Darwin intentionally does NOT return here: in split-DNS /
+		# scoped-resolver mode no backup file exists, and the
+		# State:/Network/Service/$TUNDEV/DNS scutil key MUST still be torn
+		# down on disconnect. If it survives, the next connect attempt
+		# resolves the VPN host through the (now unreachable) scoped CDU
+		# resolver and fails with getaddrinfo NXDOMAIN after a 30s hang —
+		# surfacing as "Failed to obtain cookie ... error code -5".
 		return
 	fi
 	grep '^#@VPNC_GENERATED@' /etc/resolv.conf > /dev/null 2>&1 && cat "$RESOLV_CONF_BACKUP" > /etc/resolv.conf
@@ -741,6 +750,7 @@ restore_resolvconf_generic() {
 				;;
 			# 10.4 and later require use of scutil for DNS to work properly
 			*)
+				echo "vpnc-script[dns]: removing DNS/IPv4 state for $TUNDEV"
 				scutil >/dev/null 2>&1 <<-EOF
 					open
 					remove State:/Network/Service/$TUNDEV/IPv4
