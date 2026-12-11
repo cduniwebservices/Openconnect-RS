@@ -137,6 +137,7 @@ impl PasswordServer {
             password,
             allow_insecure: self.allow_insecure,
             server_cert: self.server_cert.clone(),
+            group: self.group.clone(),
             updated_at: self.updated_at.clone(),
         }
     }
@@ -153,6 +154,7 @@ impl PasswordServer {
             password,
             allow_insecure: self.allow_insecure,
             server_cert: self.server_cert.clone(),
+            group: self.group.clone(),
             updated_at: self.updated_at.clone(),
         }
     }
@@ -662,6 +664,7 @@ mod tests {
             client_secret: Some("client_secret".to_string()),
             allow_insecure: Some(true),
             server_cert: None,
+            group: None,
             updated_at: None,
         });
 
@@ -694,6 +697,7 @@ mod tests {
             client_secret: None,
             allow_insecure: Some(true),
             server_cert: None,
+            group: None,
             updated_at: None,
         });
 
@@ -710,6 +714,7 @@ mod tests {
             password: Some("password".to_string()),
             allow_insecure: Some(true),
             server_cert: None,
+            group: None,
             updated_at: None,
         });
 
@@ -779,6 +784,7 @@ mod tests {
             password: Some("top-secret".to_string()),
             allow_insecure: Some(false),
             server_cert: None,
+            group: None,
             updated_at: None,
         });
 
