@@ -585,6 +585,8 @@ fn purge_stale_tunnel_dns() {
 /// Run `open / remove <key> / close` through scutil, reporting the outcome.
 /// Ok(true) = removed, Ok(false) = key absent, Err = removal failed.
 fn scutil_remove(key: &str) -> Result<bool, String> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
     let mut child = Command::new("scutil")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -612,6 +614,7 @@ fn scutil_remove(key: &str) -> Result<bool, String> {
 
 /// True if any utun interface has an IPv4 address configured (a live tunnel).
 fn any_tunnel_has_ipv4() -> bool {
+    use std::process::Command;
     (0..32u32).any(|n| {
         Command::new("ifconfig")
             .arg(format!("utun{n}"))
@@ -628,6 +631,7 @@ fn any_tunnel_has_ipv4() -> bool {
 
 /// True if the dynamic store still exposes the (tunnel-only) CDU DNS servers.
 fn dns_still_has_cdu_resolvers() -> bool {
+    use std::process::Command;
     let Ok(out) = Command::new("scutil").arg("--dns").output() else {
         return false;
     };
