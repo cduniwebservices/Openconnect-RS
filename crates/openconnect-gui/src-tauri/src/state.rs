@@ -521,6 +521,90 @@ fn effective_server_url(server: &str, group: Option<&str>) -> String {
     server.to_string()
 }
 
+/// Startup self-heal: purge leftover `State:/Network/Service/utun*/{DNS,IPv4}`
+/// scutil keys from a previous session whose disconnect path never ran (e.g.
+/// the process was killed instead of disconnecting cleanly). If such a scoped
+/// DNS key survives with tunnel-only nameservers, the next connect attempt
+/// resolves the VPN gateway through unreachable servers and fails with
+/// getaddrinfo NXDOMAIN after a 30s hang (surfacing as cookie error -5).
+///
+/// The app is elevated (root) by the time this runs, so SCDynamicStore writes
+/// succeed. Idempotent and harmless when nothing is stale.
+#[cfg(target_os = "macos")]
+fn purge_stale_tunnel_dns() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    // List dynamic-store keys unprivileged; only writes need root.
+    let mut child = match Command::new("scutil")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("[dns-heal] failed to spawn scutil: {e}");
+            return;
+        }
+    };
+    if let Some(stdin) = child.stdin.as_mut() {
+        let _ = stdin.write_all(b"list\n");
+    }
+    let output = child
+        .wait_with_output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+
+    let mut stale = 0;
+    for key in output.lines().filter_map(|l| {
+        l.trim_start()
+            .split_whitespace()
+            .nth(1)
+            .map(ToOwned::to_owned)
+    }) {
+        if !(key.starts_with("State:/Network/Service/utun")
+            && (key.ends_with("/DNS") || key.ends_with("/IPv4")))
+        {
+            continue;
+        }
+        stale += 1;
+        let script = format!("open\nremove {key}\nclose\n");
+        match Command::new("scutil")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut rm) => {
+                if let Some(stdin) = rm.stdin.as_mut() {
+                    let _ = stdin.write_all(script.as_bytes());
+                }
+                let _ = rm.wait();
+                tracing::info!("[dns-heal] removed stale key {key}");
+            }
+            Err(e) => tracing::warn!("[dns-heal] failed to remove {key}: {e}"),
+        }
+    }
+    if stale == 0 {
+        tracing::info!("[dns-heal] no leftover tunnel DNS state");
+    } else {
+        tracing::info!("[dns-heal] removed {stale} stale route/DNS keys");
+    }
+}
+
+/// Invoke the macOS DNS self-heal at startup (caller ensures the process is
+/// already elevated).
+#[cfg(target_os = "macos")]
+pub fn startup_dns_self_heal() {
+    tracing::info!("[startup] purging stale tunnel DNS state");
+    purge_stale_tunnel_dns();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn startup_dns_self_heal() {}
+
 /// Some VPN gateways under-advertise their reachable ranges in the split-tunnel
 /// route list (e.g. CDU pushes =~ 138.80.54.0/24 and 10.x/24s, but internal hosts
 /// also live in 138.80.162.0/24, which only full-tunnel/AnyConnect profiles see).
