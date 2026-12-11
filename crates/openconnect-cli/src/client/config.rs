@@ -71,6 +71,7 @@ pub fn request_add_server(server_config: SeverConfigArgs) {
                 client_secret,
                 allow_insecure,
                 server_cert: None,
+                group: None,
                 updated_at: None,
             };
 
@@ -94,6 +95,7 @@ pub fn request_add_server(server_config: SeverConfigArgs) {
                 password: Some(password),
                 allow_insecure,
                 server_cert: None,
+                group: None,
                 updated_at: None,
             };
 
@@ -296,6 +298,7 @@ pub fn request_import_server(base64: &str) {
                 password: Some(password),
                 allow_insecure,
                 server_cert: None,
+                group: None,
                 updated_at: None,
             })
         }
@@ -325,6 +328,7 @@ pub fn request_import_server(base64: &str) {
                 client_secret,
                 allow_insecure,
                 server_cert: None,
+                group: None,
                 updated_at: None,
             })
         }
