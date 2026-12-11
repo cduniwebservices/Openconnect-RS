@@ -738,6 +738,7 @@ mod tests {
             password: Some("pw".to_string()),
             allow_insecure: None,
             server_cert: Some(String::new()),
+            group: None,
             updated_at: None,
         });
 

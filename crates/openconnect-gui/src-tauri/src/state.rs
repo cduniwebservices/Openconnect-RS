@@ -495,7 +495,7 @@ fn run_post_connect_diagnostics() {}
 ///   auth group: the `/full` (or trailing-slash) group drags ALL traffic through the
 ///   tunnel at the server's 1300 MTU and breaks streaming/media for every user;
 ///   `/cdu` reaches CDU resources while leaving general internet direct (verified
-/// live on the user's Mac: CDU hosts reachable, Teams/media unaffected).
+///   live on a user's Mac: CDU hosts reachable, Teams/media unaffected).
 fn effective_server_url(server: &str, group: Option<&str>) -> String {
     // Already has a path beyond the host? Use as-is.
     let after_scheme = server
