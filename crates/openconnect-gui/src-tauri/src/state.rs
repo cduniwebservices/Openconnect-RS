@@ -177,6 +177,8 @@ impl AppState {
         let stored_server = self.stored_configs.read().await;
         let password_server = stored_server.get_server_as_password_server(server_name)?;
         let password_server = password_server.decrypted_by(&stored_server.cipher);
+        let server_url =
+            effective_server_url(&password_server.server, password_server.group.as_deref());
 
         let config = ConfigBuilder::default()
             .vpncscript(&self.vpnc_script)
@@ -186,7 +188,7 @@ impl AppState {
         let mut entrypoint_builder = EntrypointBuilder::new();
         entrypoint_builder
             .name(&password_server.name)
-            .server(&password_server.server)
+            .server(&server_url)
             .username(&password_server.username)
             .password(password_server.password.as_deref().unwrap_or(""))
             .accept_insecure_cert(password_server.allow_insecure.unwrap_or(false))
@@ -239,7 +241,8 @@ impl AppState {
         }
 
         let token = openid.exchange_token(code).await?;
-        let cookie = obtain_cookie_by_oidc_token(&oidc_server.server, &token, allow_insecure)
+        let server_url = effective_server_url(&oidc_server.server, oidc_server.group.as_deref());
+        let cookie = obtain_cookie_by_oidc_token(&server_url, &token, allow_insecure)
             .await
             .ok_or_else(|| {
                 StateError::IoError(std::io::Error::new(
@@ -256,7 +259,7 @@ impl AppState {
         let mut entrypoint_builder = EntrypointBuilder::new();
         entrypoint_builder
             .name(&oidc_server.name)
-            .server(&oidc_server.server)
+            .server(&server_url)
             .cookie(&cookie)
             .accept_insecure_cert(allow_insecure);
         if let Some(server_cert) = oidc_server.server_cert.as_deref() {
@@ -483,6 +486,41 @@ fn run_post_connect_diagnostics() {}
 
 /// Extra-route augmentation (macOS, after tunnel up).
 ///
+/// Resolve the gateway URL for a connect attempt.
+///
+/// - If the stored server URL already carries a path (e.g. `https://vpn.example.com/cdu`),
+///   it is used verbatim.
+/// - Otherwise an explicit per-server `group` (from the stored config) is appended.
+/// - With neither, CDU gateways (`*.cdu.edu.au`) default to the `/cdu` split-tunnel
+///   auth group: the `/full` (or trailing-slash) group drags ALL traffic through the
+///   tunnel at the server's 1300 MTU and breaks streaming/media for every user;
+///   `/cdu` reaches CDU resources while leaving general internet direct (verified
+/// live on the user's Mac: CDU hosts reachable, Teams/media unaffected).
+fn effective_server_url(server: &str, group: Option<&str>) -> String {
+    // Already has a path beyond the host? Use as-is.
+    let after_scheme = server
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(server);
+    let has_path = after_scheme
+        .split_once('/')
+        .map(|(_, path)| !path.is_empty())
+        .unwrap_or(false);
+
+    if let Some(group) = group {
+        let group = group.trim().trim_start_matches('/');
+        if !group.is_empty() && !has_path {
+            return format!("{}/{}", server.trim_end_matches('/'), group);
+        }
+        return server.to_string();
+    }
+
+    if !has_path && server.contains("cdu.edu.au") {
+        return format!("{}/cdu", server.trim_end_matches('/'));
+    }
+    server.to_string()
+}
+
 /// Some VPN gateways under-advertise their reachable ranges in the split-tunnel
 /// route list (e.g. CDU pushes =~ 138.80.54.0/24 and 10.x/24s, but internal hosts
 /// also live in 138.80.162.0/24, which only full-tunnel/AnyConnect profiles see).
