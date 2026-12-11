@@ -99,6 +99,9 @@ pub struct OidcServer {
     /// Trusted server certificate fingerprint (`pin-sha256:<base64>`), saved on first use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_cert: Option<String>,
+    /// Optional VPN auth group appended to the gateway URL (e.g. "cdu").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub updated_at: Option<String>,
 }
 
@@ -113,6 +116,11 @@ pub struct PasswordServer {
     /// Trusted server certificate fingerprint (`pin-sha256:<base64>`), saved on first use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_cert: Option<String>,
+    /// Optional VPN auth group appended to the gateway URL (e.g. "cdu").
+    /// When absent, the URL is used verbatim (CDU gateways default to /cdu,
+    /// see `[state].effective_server_url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub updated_at: Option<String>,
 }
 
