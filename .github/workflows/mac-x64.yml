@@ -1,10 +1,5 @@
 name: Mac x64 Build
 
-# Only one active build per branch; newer commits cancel superseded runs.
-concurrency:
-  group: mac-x64-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   workflow_dispatch:
   workflow_call:

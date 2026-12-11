@@ -1,11 +1,5 @@
 name: Mac ARM64 Build
 
-# Only ever one active mac build per branch; a newer commit cancels the
-# superseded run instead of both fighting for the scarce runner pool.
-concurrency:
-  group: mac-aarch64-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   workflow_dispatch:
   workflow_call:
