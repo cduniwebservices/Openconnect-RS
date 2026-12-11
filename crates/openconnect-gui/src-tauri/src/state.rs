@@ -532,9 +532,6 @@ fn effective_server_url(server: &str, group: Option<&str>) -> String {
 /// succeed. Idempotent and harmless when nothing is stale.
 #[cfg(target_os = "macos")]
 fn purge_stale_tunnel_dns() {
-    use std::io::Write as _;
-    use std::process::{Command, Stdio};
-
     // Do not touch scutil state if a tunnel is genuinely live — vpnc-script
     // owns that state while connected.
     if any_tunnel_has_ipv4() {
