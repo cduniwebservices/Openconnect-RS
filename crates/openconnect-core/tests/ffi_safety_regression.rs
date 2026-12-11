@@ -81,7 +81,16 @@ fn regression_03_event_handlers_sync_and_concurrent_state_updates() {
         });
 
     let client = default_client(handlers);
-    assert!(seen.load(Ordering::SeqCst) >= 1);
+    // Construction deliberately emits NO state-change events. The old
+    // emit_state_change(Initialized) raced ahead of later CONNECTING statuses in
+    // the GUI (delivered out of order through spawned send tasks) and reset the
+    // UI mid-auth. Contract: first event from a client is its first real
+    // transition, i.e. Connecting or later.
+    assert_eq!(
+        seen.load(Ordering::SeqCst),
+        0,
+        "VpnClient construction must not emit state-change events"
+    );
 
     // Trigger validate_peer_cert when user callback panics -> must NOT unwind across FFI
     // and must fail-closed by returning `1` (reject).
