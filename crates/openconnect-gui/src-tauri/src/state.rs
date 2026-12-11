@@ -535,63 +535,104 @@ fn purge_stale_tunnel_dns() {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
-    // List dynamic-store keys unprivileged; only writes need root.
-    let mut child = match Command::new("scutil")
+    // Do not touch scutil state if a tunnel is genuinely live — vpnc-script
+    // owns that state while connected.
+    if any_tunnel_has_ipv4() {
+        tracing::info!("[dns-heal] tunnel interface with IPv4 present; skipping purge");
+        return;
+    }
+
+    // Fixed-range iteration instead of parsing `scutil list`: the list output
+    // format is not a documented contract, and silently matching zero keys is
+    // exactly the failure we must avoid. Removing a nonexistent key is a no-op
+    // that only prints "No such key" — cheap and safe.
+    let mut removed = 0usize;
+    let mut errors = 0usize;
+    for n in 0..32u32 {
+        for kind in ["DNS", "IPv4"] {
+            let key = format!("State:/Network/Service/utun{n}/{kind}");
+            match scutil_remove(&key) {
+                Ok(true) => {
+                    removed += 1;
+                    tracing::info!("[dns-heal] removed stale key {key}");
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    errors += 1;
+                    tracing::warn!("[dns-heal] failed to remove {key}: {e}");
+                }
+            }
+        }
+    }
+
+    // Verify end-state: if scoped CDU resolvers are still installed with no
+    // tunnel up, the next connect will hang 30s and fail with error -5.
+    if dns_still_has_cdu_resolvers() {
+        tracing::error!(
+            "[dns-heal] stale CDU scoped resolver persists after purge ({} removed, {} errors) — connects will fail with error -5 until removed (sudo scutil remove, or reboot)",
+            removed,
+            errors
+        );
+    } else {
+        tracing::info!(
+            "[dns-heal] purge complete ({} removed, {} errors); no stale CDU resolver",
+            removed,
+            errors
+        );
+    }
+}
+
+/// Run `open / remove <key> / close` through scutil, reporting the outcome.
+/// Ok(true) = removed, Ok(false) = key absent, Err = removal failed.
+fn scutil_remove(key: &str) -> Result<bool, String> {
+    let mut child = Command::new("scutil")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("[dns-heal] failed to spawn scutil: {e}");
-            return;
-        }
-    };
-    if let Some(stdin) = child.stdin.as_mut() {
-        let _ = stdin.write_all(b"list\n");
-    }
-    let output = child
-        .wait_with_output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-
-    let mut stale = 0;
-    for key in output.lines().filter_map(|l| {
-        l.trim_start()
-            .split_whitespace()
-            .nth(1)
-            .map(ToOwned::to_owned)
-    }) {
-        if !(key.starts_with("State:/Network/Service/utun")
-            && (key.ends_with("/DNS") || key.ends_with("/IPv4")))
-        {
-            continue;
-        }
-        stale += 1;
-        let script = format!("open\nremove {key}\nclose\n");
-        match Command::new("scutil")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(mut rm) => {
-                if let Some(stdin) = rm.stdin.as_mut() {
-                    let _ = stdin.write_all(script.as_bytes());
-                }
-                let _ = rm.wait();
-                tracing::info!("[dns-heal] removed stale key {key}");
-            }
-            Err(e) => tracing::warn!("[dns-heal] failed to remove {key}: {e}"),
-        }
-    }
-    if stale == 0 {
-        tracing::info!("[dns-heal] no leftover tunnel DNS state");
+        .map_err(|e| e.to_string())?;
+    let script = format!("open\nremove {key}\nclose\n");
+    child
+        .stdin
+        .as_mut()
+        .expect("piped stdin")
+        .write_all(script.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    let err = err.trim();
+    if err.is_empty() {
+        Ok(true)
+    } else if err.contains("No such key") {
+        Ok(false)
     } else {
-        tracing::info!("[dns-heal] removed {stale} stale route/DNS keys");
+        Err(err.to_string())
     }
+}
+
+/// True if any utun interface has an IPv4 address configured (a live tunnel).
+fn any_tunnel_has_ipv4() -> bool {
+    (0..32u32).any(|n| {
+        Command::new("ifconfig")
+            .arg(format!("utun{n}"))
+            .output()
+            .ok()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|l| l.trim_start().starts_with("inet "))
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// True if the dynamic store still exposes the (tunnel-only) CDU DNS servers.
+fn dns_still_has_cdu_resolvers() -> bool {
+    let Ok(out) = Command::new("scutil").arg("--dns").output() else {
+        return false;
+    };
+    let s = String::from_utf8_lossy(&out.stdout);
+    s.contains("138.80.255.100") || s.contains("138.80.255.200")
 }
 
 /// Invoke the macOS DNS self-heal at startup (caller ensures the process is
